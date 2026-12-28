@@ -68,9 +68,32 @@ const registerListeners = () : void => {
 
   // 保存時の自動変換
   vscode.workspace.onWillSaveTextDocument(event => {
-    if (utils.getConfigParameter('auto-conversion-on-save')
-        && utils.isActiveDocumentPropertiesFile()) {
-      handle(convertNativeToAscii)();
+    const document = event.document;
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || document !== editor.document
+        || !utils.getConfigParameter('auto-conversion-on-save')
+        || !utils.isActiveDocumentPropertiesFile()) {
+      return;
+    }
+
+    // Only edit the characters being escaped so VS Code can track selections.
+    const lowerCase = utils.getConfigParameter('letter-case') === 'Lower case';
+    const convertComments = utils.getConfigParameter('comment-conversion');
+    const edits: vscode.TextEdit[] = [];
+    for (let line = 0; line < document.lineCount; line++) {
+      const text = document.lineAt(line).text;
+      if (!convertComments && text.startsWith(COMMENT_PREFIX)) {
+        continue;
+      }
+      const nonAscii = /[^\x00-\x7f]+/g;
+      let match;
+      while ((match = nonAscii.exec(text)) !== null) {
+        const range = new vscode.Range(line, match.index, line, nonAscii.lastIndex);
+        edits.push(vscode.TextEdit.replace(range, utils.nativeToAscii(match[0], lowerCase)));
+      }
+    }
+    if (edits.length) {
+      event.waitUntil(Promise.resolve(edits));
     }
   });
 
